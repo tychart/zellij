@@ -40,7 +40,9 @@ This fork carries the `SmartCopy` action on top of upstream Zellij. `SmartCopy` 
 
 4. Build and test both Linux variants before publishing. The full release builds can take roughly 15–20 minutes on this development machine. Do not assume a timed-out build produced a valid current binary. Verify the binary path and version explicitly.
 
-5. Keep unrelated working-tree files out of commits. In particular, local `node_modules/`, `package.json`, and `bun.lock` files may exist from tooling and are not part of the Rust/Zellij change unless intentionally added.
+5. Commit and push the rebased fork before creating its release tag. The release tag must point to the fork commit containing SmartCopy, not the upstream tag object.
+
+6. Keep unrelated working-tree files out of commits. In particular, local `node_modules/`, `package.json`, and `bun.lock` files may exist from tooling and are not part of the Rust/Zellij change unless intentionally added.
 
 ## Fedora/RHEL development setup
 
@@ -125,15 +127,45 @@ timeout 10s script -qec \
 
 The important result is that the command reaches Zellij rather than reporting `Unsupported action: SmartCopy`.
 
-## Updating the fork's existing GitHub release
+## Publishing the fork's GitHub release
 
-The fork's release is separate from upstream. Always specify the fork explicitly because the default `gh` repository may resolve to `zellij-org/zellij`:
+The fork's release is separate from upstream. Always specify the fork explicitly because the default `gh` repository may resolve to `zellij-org/zellij`. For each upstream release, publish a new **fork tag and GitHub release** at that upstream version (for example, `v0.46.1`), pointing at the fork's rebased `main` commit with SmartCopy—not the upstream tag object.
+
+Confirm GitHub CLI authentication and the exact commit before publishing:
 
 ```sh
-gh release view v0.46.0 --repo tychart/zellij
+gh auth status
+git switch main
+git status --short --branch
+git log -1 --oneline
 ```
 
-Keep the existing version/tag (for example `v0.46.0`) when replacing binaries; do not create a new tag merely for the SmartCopy rebuild. Confirm GitHub CLI authentication first:
+The repository's `.github/workflows/release.yml` is triggered by pushing a `v*.*.*` tag. Create an annotated fork tag and push it explicitly. A same-named upstream tag may already exist locally after fetching; replace only the **local/fork** tag with the fork commit, then force-push that tag to `tychart/zellij`:
+
+```sh
+version=v0.46.1                         # set this to the upstream release version
+git tag -fa "$version" -m "Zellij ${version#v} with SmartCopy" main
+git push origin "refs/tags/$version" --force
+```
+
+This starts the release workflow, which creates a draft GitHub release and cross-compiles/uploads the release assets. Wait for all workflow jobs to finish successfully, then verify that it includes both Linux x86_64 archives and checksums:
+
+```sh
+gh run list --repo tychart/zellij --workflow release.yml --limit 5
+gh run watch <run-id> --repo tychart/zellij --exit-status
+gh release view "$version" --repo tychart/zellij
+gh release download "$version" --repo tychart/zellij \
+  -p 'zellij-x86_64-unknown-linux-gnu*' \
+  -p 'zellij-x86_64-unknown-linux-musl*'
+```
+
+Publish the draft release only after validation:
+
+```sh
+gh release edit "$version" --repo tychart/zellij --draft=false --latest
+```
+
+Confirm GitHub CLI authentication first:
 
 ```sh
 gh auth status
@@ -151,10 +183,13 @@ for target in x86_64-unknown-linux-gnu x86_64-unknown-linux-musl; do
 done
 ```
 
-Replace the four assets in the fork release with `--clobber`:
+If the workflow cannot be used, create the release and upload/replace the four assets manually with `--clobber`:
 
 ```sh
-gh release upload v0.46.0 \
+gh release create "$version" --repo tychart/zellij \
+  --title "Zellij ${version#v} with SmartCopy" --draft
+
+gh release upload "$version" \
   "$stage/zellij-x86_64-unknown-linux-gnu.tar.gz" \
   "$stage/zellij-x86_64-unknown-linux-gnu.sha256sum" \
   "$stage/zellij-x86_64-unknown-linux-musl.tar.gz" \
@@ -165,7 +200,7 @@ gh release upload v0.46.0 \
 Download the assets back and verify the archives contain a single `zellij` file and that their published checksums/metadata are present:
 
 ```sh
-gh release download v0.46.0 --repo tychart/zellij \
+gh release download "$version" --repo tychart/zellij \
   -p 'zellij-x86_64-unknown-linux-gnu*' \
   -p 'zellij-x86_64-unknown-linux-musl*'
 ```
